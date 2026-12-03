@@ -7,6 +7,7 @@ import {
 } from '../services/salidasAcabadoService.js';
 import { fetchInfoPedidos } from '../services/despachosService.js';
 import { esValidador } from '../services/validatorService.js';
+import { nombreBulto } from '../lib/palabraBulto.js';
 import { mostrarToast } from './toast.js';
 import { elegirEnApp } from './confirmModal.js';
 
@@ -92,25 +93,30 @@ async function cargarContextoDetalle(salidaId) {
   const pedidosDe = (bulto) => (ordenesPorBulto.get(bulto) || []).sort().join(', ') || '—';
   const unidadesDe = (orden) => (tallasPorPedido.get(orden) || []).reduce((sum, t) => sum + t.unidades, 0);
 
-  const pesoTotal = bultos.reduce((sum, b) => sum + Number(b.peso || 0), 0);
+  // Salidas nuevas (097): solo número de bultos y peso total. Las anteriores traen el detalle por bulto.
+  const conDetalleBultos = bultos.length > 0;
+  const numBultos = conDetalleBultos ? bultos.length : Number(detalle.total_bultos) || 0;
+  const pesoTotal = conDetalleBultos
+    ? bultos.reduce((sum, b) => sum + Number(b.peso || 0), 0)
+    : Number(detalle.peso_total) || 0;
   const unidadesTotal = ordenes.reduce((sum, o) => sum + unidadesDe(o), 0);
   const clientes = [...new Set(ordenes.map((o) => infoPorPedido.get(o)?.cliente).filter(Boolean))];
 
   return {
     detalle, bultos, tallasPorPedido, ordenes, infoPorPedido,
-    bultosDe, pedidosDe, unidadesDe, pesoTotal, unidadesTotal, clientes
+    bultosDe, pedidosDe, unidadesDe, pesoTotal, unidadesTotal, clientes, conDetalleBultos, numBultos
   };
 }
 
 function renderContenidoPantalla(ctx) {
-  const { detalle, bultos, tallasPorPedido, ordenes, infoPorPedido, bultosDe, pedidosDe, unidadesDe, pesoTotal, unidadesTotal, clientes } = ctx;
+  const { detalle, bultos, tallasPorPedido, ordenes, infoPorPedido, bultosDe, pedidosDe, unidadesDe, pesoTotal, unidadesTotal, clientes, conDetalleBultos, numBultos } = ctx;
 
   return `
     <div class="detalle-despacho-cliente">${clientes.length ? escapeHtml(clientes.join(' · ')) : 'Cliente sin registrar'}</div>
 
     <div class="detalle-despacho-totales">
       <span class="detalle-despacho-badge">${formatearKilos(pesoTotal)} Kg</span>
-      <span class="detalle-despacho-badge">${bultos.length} ${bultos.length === 1 ? 'Bulto' : 'Bultos'}</span>
+      <span class="detalle-despacho-badge">${numBultos} ${numBultos === 1 ? nombreBulto().uno : nombreBulto().varios}</span>
       <span class="detalle-despacho-badge">${unidadesTotal} ${unidadesTotal === 1 ? 'Unidad' : 'Unidades'}</span>
     </div>
 
@@ -124,10 +130,10 @@ function renderContenidoPantalla(ctx) {
       <div>${formatearFecha(detalle.created_at)}</div>
     </div>
 
-    <div class="form-group">
-      <label>Bultos</label>
+    ${conDetalleBultos ? `<div class="form-group">
+      <label>${nombreBulto().varios}</label>
       <table class="regd-detalle-tabla">
-        <thead><tr><th>Bulto</th><th>Peso (kg)</th><th>Pedidos</th></tr></thead>
+        <thead><tr><th>${nombreBulto().uno}</th><th>Peso (kg)</th><th>Pedidos</th></tr></thead>
         <tbody>
           ${bultos.map((b) => `<tr>
             <td>${b.bulto_numero}</td>
@@ -136,7 +142,7 @@ function renderContenidoPantalla(ctx) {
           </tr>`).join('')}
         </tbody>
       </table>
-    </div>
+    </div>` : ''}
 
     <div class="form-group">
       <label>Unidades por pedido y talla</label>
@@ -145,7 +151,7 @@ function renderContenidoPantalla(ctx) {
 
     <div class="form-group">
       <label>Resumen por pedido</label>
-      ${renderMatrizPedidos(ordenes, { bultosDe, unidadesDe })}
+      ${renderMatrizPedidos(ordenes, { bultosDe, unidadesDe, conDetalleBultos })}
     </div>
     ${esValidador() ? renderComentarioEditable(detalle.comentario) : renderComentario(detalle.comentario, 'form-group')}
   `;
@@ -263,7 +269,7 @@ function renderMatrizTallas(ordenes, tallasPorPedido) {
     </div>`;
 }
 
-function renderMatrizImpresion(ordenes, tallasPorPedido, { bultosDe, unidadesDe }) {
+function renderMatrizImpresion(ordenes, tallasPorPedido, { bultosDe, unidadesDe, conDetalleBultos }) {
   if (ordenes.length === 0) return '<div class="empty">Sin pedidos.</div>';
   const tallas = unirTallas(ordenes, tallasPorPedido);
   if (tallas.length === 0) return '<div class="empty">Sin tallas registradas.</div>';
@@ -277,7 +283,7 @@ function renderMatrizImpresion(ordenes, tallasPorPedido, { bultosDe, unidadesDe 
       <td class="celda-pedido">${escapeHtml(orden)}</td>
       ${celdas}
       <td class="col-num">${unidadesDe(orden)}</td>
-      <td class="col-num">${escapeHtml(bultosDe(orden))}</td>
+      ${conDetalleBultos ? `<td class="col-num">${escapeHtml(bultosDe(orden))}</td>` : ''}
     </tr>`;
   }).join('');
 
@@ -289,7 +295,7 @@ function renderMatrizImpresion(ordenes, tallasPorPedido, { bultosDe, unidadesDe 
             <th>Pedido</th>
             ${tallas.map((t) => `<th class="col-num">${escapeHtml(t)}</th>`).join('')}
             <th class="col-num">Und</th>
-            <th class="col-num">Bultos</th>
+            ${conDetalleBultos ? `<th class="col-num">${nombreBulto().varios}</th>` : ''}
           </tr>
         </thead>
         <tbody>${filas}</tbody>
@@ -314,7 +320,7 @@ function renderBultosImpresion(bultos) {
     return `
       <div class="despacho-print-bultos-col">
         <table class="regd-detalle-tabla">
-          <thead><tr><th>Bulto</th><th class="col-num">Peso (kg)</th></tr></thead>
+          <thead><tr><th>${nombreBulto().uno}</th><th class="col-num">Peso (kg)</th></tr></thead>
           <tbody>${filas.join('')}</tbody>
         </table>
       </div>`;
@@ -324,10 +330,10 @@ function renderBultosImpresion(bultos) {
 }
 
 function renderCuerpoImpresion(ctx, fechaImpreso, consecutivo, opciones = {}) {
-  const { detalle, bultos, tallasPorPedido, ordenes, infoPorPedido, bultosDe, unidadesDe, pesoTotal, unidadesTotal } = ctx;
+  const { detalle, bultos, tallasPorPedido, ordenes, infoPorPedido, bultosDe, unidadesDe, pesoTotal, unidadesTotal, conDetalleBultos, numBultos } = ctx;
 
   const incluirComentario = opciones.incluirComentario !== false;
-  const labelBultos = `${bultos.length} ${bultos.length === 1 ? 'Bulto' : 'Bultos'}`;
+  const labelBultos = `${numBultos} ${numBultos === 1 ? nombreBulto().uno : nombreBulto().varios}`;
   const labelUnd = `${unidadesTotal} ${unidadesTotal === 1 ? 'Unidad' : 'Unidades'}`;
 
   return `
@@ -356,34 +362,34 @@ function renderCuerpoImpresion(ctx, fechaImpreso, consecutivo, opciones = {}) {
       ${ordenes.map((o) => renderFichaPedidoImpresion(o, infoPorPedido.get(o))).join('') || '<div class="empty">Sin pedidos.</div>'}
     </div>
 
-    <div class="form-group form-group-print">
-      <label>Bultos</label>
-      ${bultos.length ? renderBultosImpresion(bultos) : '<div class="empty">Sin bultos.</div>'}
-    </div>
+    ${conDetalleBultos ? `<div class="form-group form-group-print">
+      <label>${nombreBulto().varios}</label>
+      ${renderBultosImpresion(bultos)}
+    </div>` : ''}
 
     <div class="form-group form-group-print">
       <label>Unidades por pedido y talla</label>
-      ${renderMatrizImpresion(ordenes, tallasPorPedido, { bultosDe, unidadesDe })}
+      ${renderMatrizImpresion(ordenes, tallasPorPedido, { bultosDe, unidadesDe, conDetalleBultos })}
     </div>
     ${incluirComentario ? renderComentario(detalle.comentario, 'form-group form-group-print') : ''}
   `;
 }
 
-function renderMatrizPedidos(ordenes, { bultosDe, unidadesDe }) {
+function renderMatrizPedidos(ordenes, { bultosDe, unidadesDe, conDetalleBultos }) {
   if (ordenes.length === 0) return '<div class="empty">Sin pedidos.</div>';
 
   const filas = ordenes.map((orden) => `
     <tr>
       <td class="celda-pedido">${escapeHtml(orden)}</td>
       <td class="col-num">${unidadesDe(orden)}</td>
-      <td class="col-num">${escapeHtml(bultosDe(orden))}</td>
+      ${conDetalleBultos ? `<td class="col-num">${escapeHtml(bultosDe(orden))}</td>` : ''}
     </tr>`).join('');
 
   return `
     <div class="detalle-despacho-matriz">
       <table class="regd-detalle-tabla">
         <thead>
-          <tr><th>Pedido</th><th class="col-num">Unidades</th><th class="col-num">Bultos</th></tr>
+          <tr><th>Pedido</th><th class="col-num">Unidades</th>${conDetalleBultos ? `<th class="col-num">${nombreBulto().varios}</th>` : ''}</tr>
         </thead>
         <tbody>${filas}</tbody>
       </table>

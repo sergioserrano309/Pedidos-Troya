@@ -2754,7 +2754,8 @@
          porque la pista de la hora achica el resto. Completos va en la pista
          de 44px (el badge cabe); Unidades, en la angosta de al lado. */
       .regd-col-ordenes { grid-column: 1 / 3; }
-      .regd-col-num[data-lbl="Bultos"] { grid-column: 3; }
+      .regd-col-num[data-lbl="Bultos"],
+      .regd-col-num[data-lbl="Canastos"] { grid-column: 3; }
       .regd-col-num[data-lbl="Kilos"] { grid-column: 4; }
       .regd-col-num[data-lbl="Unidades"] { grid-column: 6; }
       .regd-col-num[data-lbl="Completos"] { grid-column: 5; }
@@ -6720,11 +6721,6 @@
       <div class="form-group">
         <label>Total de unidades</label>
         <div id="crear-salida-a-total-unidades" class="crear-despacho-numero-grande"></div>
-      </div>
-
-      <div class="form-group">
-        <label>Total de kilos</label>
-        <div id="crear-salida-a-total-kilos" class="crear-despacho-numero-grande">0</div>
       </div>
 
       <div class="form-group">

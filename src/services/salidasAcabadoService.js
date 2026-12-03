@@ -143,22 +143,21 @@ export async function fetchSalidasPorPedido(orderNumbers) {
 }
 
 /**
- * Crea la salida COMPLETA en una sola transacción (RPC crear_salida_a).
+ * Crea la salida COMPLETA en una sola transacción (RPC crear_salida_a_peso_total, 097).
  * Los errores de validación llegan en español tal cual los lanzó la base.
- * @param {{ orderNumbers: string[], totalBultos: number, pesos: number[], asignaciones: Array<{ order_number: string, bulto_numero: number }>, items: Array<{ item_id: string, cantidad: number }>, comentario?: string }} datos
+ * @param {{ orderNumbers: string[], totalBultos: number, pesoTotal: number, items: Array<{ item_id: string, cantidad: number }>, comentario?: string }} datos
  */
-export async function crearSalidaAcabado({ orderNumbers, totalBultos, pesos, asignaciones, items, comentario = '' }) {
+export async function crearSalidaAcabado({ orderNumbers, totalBultos, pesoTotal, items, comentario = '' }) {
   const params = {
     p_order_numbers: orderNumbers,
     p_total_bultos: totalBultos,
-    p_pesos: pesos,
-    p_asignaciones: asignaciones,
+    p_peso_total: pesoTotal,
     p_items: items
   };
   const texto = String(comentario ?? '').trim();
   if (texto) params.p_comentario = texto;
 
-  const { data, error } = await supabase.rpc('crear_salida_a', params);
+  const { data, error } = await supabase.rpc('crear_salida_a_peso_total', params);
   if (error) {
     console.error('[salidasAcabadoService] Error creando la salida:', error);
     throw new Error(error.message || 'No se pudo crear la salida.');
@@ -169,7 +168,7 @@ export async function crearSalidaAcabado({ orderNumbers, totalBultos, pesos, asi
     if (esValidador() && salida) {
       await registrarAuditValidador(
         'crear_salida_a', 'Acabado', salida.consecutivo, null,
-        { pedidos: orderNumbers, total_bultos: totalBultos, pesos, asignaciones, items }, null
+        { pedidos: orderNumbers, total_bultos: totalBultos, peso_total: pesoTotal, items }, null
       );
     }
   } catch (auditError) {
