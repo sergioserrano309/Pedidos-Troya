@@ -31,20 +31,59 @@ export const OPCIONES_ETAPA = [
   { valor: 'cerrado_fuerza', etiqueta: 'Cerrado a la fuerza' }
 ];
 
-/** Condición `.or()` de PostgREST para las etapas elegidas; null = sin filtro (ninguna o todas). */
-export function condicionEtapas(valores) {
-  const elegidas = [...new Set((valores || []).filter((v) => OPCIONES_ETAPA.some((o) => o.valor === v)))];
-  if (elegidas.length === 0 || elegidas.length === OPCIONES_ETAPA.length) return null;
+/**
+ * "Inyección" (solo Validador y Despachos): pedidos con menos pares inyectados (Access) que
+ * solicitados. Con 100% o más ya no están en Inyección. No es excluyente: el mismo pedido sale
+ * también en la etapa donde va en la plataforma. Los cerrados a la fuerza no entran.
+ */
+export const OPCION_INYECCION = { valor: 'inyeccion', etiqueta: 'Inyección' };
+
+/**
+ * Pedidos que están en Inyección.
+ * @param {Array<{order_number:any, total_solicitado:any, cierre_forzado?:boolean}>} pedidos
+ * @param {Map<string, number>} inyectado pares inyectados por pedido (sin entrada = 0)
+ * @param {(numero:any) => boolean} aplica ¿el pedido tiene dato de inyección? (desde el 3095)
+ * @returns {Set<string>}
+ */
+export function pedidosEnInyeccion(pedidos, inyectado, aplica) {
+  const enInyeccion = new Set();
+  (pedidos || []).forEach((p) => {
+    const numero = String(p.order_number);
+    const solicitado = Number(p.total_solicitado) || 0;
+    if (p.cierre_forzado === true || solicitado <= 0 || !aplica(p.order_number)) return;
+    if ((Number(inyectado.get(numero)) || 0) < solicitado) enInyeccion.add(numero);
+  });
+  return enInyeccion;
+}
+
+function etapasElegidas(valores) {
+  return [...new Set((valores || []).filter((v) => v === OPCION_INYECCION.valor || OPCIONES_ETAPA.some((o) => o.valor === v)))];
+}
+
+/**
+ * Condición `.or()` de PostgREST para las etapas elegidas; null = sin filtro (ninguna, o todas
+ * las de la plataforma). `enInyeccion` solo se usa si se eligió "Inyección".
+ */
+export function condicionEtapas(valores, enInyeccion = null) {
+  const elegidas = etapasElegidas(valores);
+  if (elegidas.length === 0 || OPCIONES_ETAPA.every((o) => elegidas.includes(o.valor))) return null;
   const alternativas = [];
-  const etapas = elegidas.filter((v) => v !== 'cerrado_fuerza').map((v) => (v.includes(' ') ? `"${v}"` : v));
+  const etapas = elegidas
+    .filter((v) => v !== 'cerrado_fuerza' && v !== OPCION_INYECCION.valor)
+    .map((v) => (v.includes(' ') ? `"${v}"` : v));
   if (etapas.length > 0) alternativas.push(`and(cierre_forzado.eq.false,etapa_actual.in.(${etapas.join(',')}))`);
   if (elegidas.includes('cerrado_fuerza')) alternativas.push('cierre_forzado.eq.true');
-  return alternativas.join(',');
+  if (elegidas.includes(OPCION_INYECCION.valor) && enInyeccion?.size > 0) {
+    alternativas.push(`order_number.in.(${[...enInyeccion].join(',')})`);
+  }
+  // Solo "Inyección" y ningún pedido en inyección (o sin datos): condición imposible.
+  return alternativas.length > 0 ? alternativas.join(',') : 'order_number.eq.__ninguno__';
 }
 
 /** La misma regla evaluada en el navegador sobre una fila ya descargada. */
-export function cumpleEtapas(fila, valores) {
-  if (condicionEtapas(valores) === null) return true;
+export function cumpleEtapas(fila, valores, enInyeccion = null) {
+  if (condicionEtapas(valores, enInyeccion) === null) return true;
+  if (valores.includes(OPCION_INYECCION.valor) && enInyeccion?.has(String(fila.order_number))) return true;
   return fila.cierre_forzado === true
     ? valores.includes('cerrado_fuerza')
     : valores.includes(fila.etapa_actual);

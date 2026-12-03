@@ -5,7 +5,7 @@ import { fetchOpcionesCliente, fetchOpcionesNombreSuela, fetchOpcionesMaterial, 
 import { construirMapaUltimaFechaPorProceso, calcularDiasPorProceso } from '../lib/procesoDias.js';
 import { esValidador } from '../services/validatorService.js';
 import { montarMultiSelect } from './multiSelect.js';
-import { ESTADOS_CONTROL_CENTRAL, condicionEstados, cumpleEstados, OPCIONES_ETAPA, condicionEtapas, cumpleEtapas } from '../lib/estadosPedido.js';
+import { ESTADOS_CONTROL_CENTRAL, condicionEstados, cumpleEstados, OPCIONES_ETAPA, OPCION_INYECCION, pedidosEnInyeccion, condicionEtapas, cumpleEtapas } from '../lib/estadosPedido.js';
 import { calcularOpciones } from '../lib/facetas.js';
 import { porcentajeReal } from '../lib/calculations.js';
 import { getState } from '../state/appState.js';
@@ -73,6 +73,22 @@ let venceFiltro = [];
 
 // Filtro "Etapa" (opciones y regla en lib/estadosPedido.js).
 let etapaFiltro = [];
+// Pedidos que están en "Inyección" (Set); null = aún no se ha calculado.
+let enInyeccion = null;
+
+/** Calcula quiénes están en Inyección. Si no se puede leer, deja null (no muestra datos inventados). */
+async function refrescarEnInyeccion(pedidosLeidos = null) {
+  try {
+    const pedidos = pedidosLeidos || baseCC || await leerBaseDatos();
+    const inyectado = await inyectadoPorPedidos(pedidos.map((p) => String(p.order_number)));
+    if (inyectado === null) throw new Error('sin datos de inyección');
+    enInyeccion = pedidosEnInyeccion(pedidos, inyectado, aplicaInyeccion);
+  } catch (err) {
+    console.error('[validadorPage] No se pudo calcular Inyección:', err);
+    mostrarToast('No se pudieron leer los datos de Inyección.', 'error');
+    enInyeccion = null;
+  }
+}
 
 function hayFiltroComentarios() {
   return comentariosFiltro.length > 0 || etiquetadoFiltro.length > 0 || venceFiltro.length > 0;
@@ -174,6 +190,7 @@ export async function cargarValidadorPage() {
   etiquetadoFiltro = [];
   venceFiltro = [];
   etapaFiltro = [];
+  enInyeccion = null;
 
   // Cada cambio de filtro: la tabla se vuelve a pedir al servidor y las
   // opciones de los desplegables y las tarjetas se recalculan al instante
@@ -228,9 +245,12 @@ export async function cargarValidadorPage() {
     montarMultiSelect(celdaEtapa, {
       placeholder: 'Etapa...',
       etiquetaPlural: 'etapas',
-      opciones: OPCIONES_ETAPA,
-      alCambiar: (valores) => {
+      // "Inyección" solo para quienes ven la columna I% (Validador y Despachos).
+      opciones: esValidador() || esEmpaque() ? [OPCION_INYECCION, ...OPCIONES_ETAPA] : OPCIONES_ETAPA,
+      alCambiar: async (valores) => {
         etapaFiltro = valores;
+        // Primero se calcula quiénes están en Inyección; luego se filtra tabla y tarjetas.
+        if (valores.includes(OPCION_INYECCION.valor)) await refrescarEnInyeccion();
         alCambiarFiltros();
       }
     });
@@ -435,7 +455,7 @@ function consultaPedidosFiltrados(columnas) {
   atributos.forEach((a) => {
     query = query.eq(a, true);
   });
-  const condEtapas = condicionEtapas(etapaFiltro);
+  const condEtapas = condicionEtapas(etapaFiltro, enInyeccion);
   if (condEtapas) query = query.or(condEtapas);
   const condEstados = condicionEstados(estadosFiltro, tiposCierre);
   if (condEstados) query = query.or(condEstados);
@@ -637,6 +657,11 @@ async function cargarBase({ silencioso = false } = {}) {
     const [filas, resumen] = await Promise.all([leerBaseDatos(), fetchResumenComentarios(), refrescarTiposCierre()]);
     if (version !== versionBase) return; // llegó una carga más nueva
     if (resumen) resumenComentarios = resumen;
+    if (etapaFiltro.includes(OPCION_INYECCION.valor)) {
+      await refrescarEnInyeccion(filas); // con los pedidos recién leídos
+      if (version !== versionBase) return;
+      cargarValidador(); // la tabla se vuelve a pedir con la lista al día
+    }
     baseCC = filas.map((f) => ({ ...f, fecha_pedido: f.fecha_pedido ? String(f.fecha_pedido).slice(0, 10) : '' }));
     actualizarOpcionesFiltros();
     pintarResumenActual();
@@ -661,7 +686,7 @@ async function cargarBase({ silencioso = false } = {}) {
 function cumpleAtributosYEstado(fila) {
   return ATRIBUTOS_SI_NO.every((a) => filtros[a] !== 'Si' || fila[a] === true)
     && cumpleEstados(fila, estadosFiltro, tiposCierre)
-    && cumpleEtapas(fila, etapaFiltro)
+    && cumpleEtapas(fila, etapaFiltro, enInyeccion)
     && cumpleComentarios(fila.order_number);
 }
 
