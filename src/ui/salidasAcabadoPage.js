@@ -1,3 +1,4 @@
+import { fetchOpcionesNombreSuela, fetchOpcionesMaterial, fetchOpcionesColor } from '../services/ordersService.js';
 import { getState } from '../state/appState.js';
 import { formatearFechaPedido } from '../lib/fechas.js';
 import {
@@ -68,7 +69,7 @@ const SELECT_POR_FACETA = {
 // ---- "Salida" ----
 let paginaSalidas = 0;
 let hayPaginaSiguienteSalidas = false;
-let filtrosSalidas = { fecha: '', consecutivo: '', orden: '', cliente: '' };
+let filtrosSalidas = { fecha: '', consecutivo: '', orden: '', cliente: '', nombreSuela: '', material: '', color: '' };
 let firmaClientes = null;
 let salidaAEliminar = null;
 let cargaSeq = 0;
@@ -171,6 +172,15 @@ export function inicializarPaginaSalidasA() {
     filtrosSalidas.cliente = event.target.value;
     paginaSalidas = 0;
     cargarSalidas();
+  });
+
+  // Nombre Suela / Material / Color: se aplican al elegir una opción.
+  [['sa-regd-filtro-suela', 'nombreSuela'], ['sa-regd-filtro-material', 'material'], ['sa-regd-filtro-color', 'color']].forEach(([id, clave]) => {
+    document.getElementById(id)?.addEventListener('change', (event) => {
+      filtrosSalidas[clave] = event.target.value;
+      paginaSalidas = 0;
+      cargarSalidas();
+    });
   });
 
   // Comentario guardado desde el detalle: la fila se actualiza sola.
@@ -661,6 +671,7 @@ async function confirmarCrearSalida() {
 // ---------------------------------------------------------------------
 
 async function cargarClientesFiltro() {
+  cargarOpcionesAtributos();
   const select = document.getElementById('sa-regd-filtro-cliente');
   if (!select) return;
 
@@ -936,4 +947,18 @@ function escapeHtml(value) {
     '"': '&quot;',
     "'": '&#39;'
   }[c]));
+}
+
+/** Opciones de Nombre Suela, Material y Color (se piden una vez). */
+let opcionesAtributosListas = false;
+async function cargarOpcionesAtributos() {
+  if (opcionesAtributosListas || !document.getElementById('sa-regd-filtro-suela')) return;
+  const [suelas, materiales, colores] = await Promise.all([
+    fetchOpcionesNombreSuela(), fetchOpcionesMaterial(), fetchOpcionesColor()
+  ]);
+  [['sa-regd-filtro-suela', suelas], ['sa-regd-filtro-material', materiales], ['sa-regd-filtro-color', colores]].forEach(([id, valores]) => {
+    reconstruirSelect(id, valores);
+    sincronizarEtiquetaFiltro(id);
+  });
+  opcionesAtributosListas = suelas.length > 0;
 }

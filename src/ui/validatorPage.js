@@ -5,7 +5,7 @@ import { fetchOpcionesCliente, fetchOpcionesNombreSuela, fetchOpcionesMaterial, 
 import { construirMapaUltimaFechaPorProceso, calcularDiasPorProceso } from '../lib/procesoDias.js';
 import { esValidador } from '../services/validatorService.js';
 import { montarMultiSelect } from './multiSelect.js';
-import { ESTADOS_CONTROL_CENTRAL, condicionEstados, cumpleEstados } from '../lib/estadosPedido.js';
+import { ESTADOS_CONTROL_CENTRAL, condicionEstados, cumpleEstados, OPCIONES_ETAPA, condicionEtapas, cumpleEtapas } from '../lib/estadosPedido.js';
 import { calcularOpciones } from '../lib/facetas.js';
 import { porcentajeReal } from '../lib/calculations.js';
 import { getState } from '../state/appState.js';
@@ -71,6 +71,9 @@ const OPCIONES_VENCE = [
 ];
 let venceFiltro = [];
 
+// Filtro "Etapa" (opciones y regla en lib/estadosPedido.js).
+let etapaFiltro = [];
+
 function hayFiltroComentarios() {
   return comentariosFiltro.length > 0 || etiquetadoFiltro.length > 0 || venceFiltro.length > 0;
 }
@@ -133,6 +136,7 @@ export async function cargarValidadorPage() {
         <div id="validador-filtro-comentarios" class="filtro-estado-celda"></div>
         <div id="validador-filtro-etiquetado" class="filtro-estado-celda"></div>
         <div id="validador-filtro-vence" class="filtro-estado-celda"></div>
+        <div id="validador-filtro-etapa" class="filtro-estado-celda"></div>
         ${['Vira', 'Acabado', 'Esterilla', 'Marquilla'].map((nombre) => `
         <label class="filtro-toggle" data-filtro-toggle="validador-filtro-${nombre.toLowerCase()}" title="Mostrar solo pedidos con ${nombre.toLowerCase()}">
           <span class="filtro-toggle-lbl">${nombre}</span>
@@ -169,6 +173,7 @@ export async function cargarValidadorPage() {
   comentariosFiltro = [];
   etiquetadoFiltro = [];
   venceFiltro = [];
+  etapaFiltro = [];
 
   // Cada cambio de filtro: la tabla se vuelve a pedir al servidor y las
   // opciones de los desplegables y las tarjetas se recalculan al instante
@@ -213,6 +218,19 @@ export async function cargarValidadorPage() {
       opciones: ROLES_ETIQUETABLES.map((r) => ({ valor: r.rol, etiqueta: `@${r.etiqueta}` })),
       alCambiar: (valores) => {
         etiquetadoFiltro = valores;
+        alCambiarFiltros();
+      }
+    });
+  }
+
+  const celdaEtapa = document.getElementById('validador-filtro-etapa');
+  if (celdaEtapa) {
+    montarMultiSelect(celdaEtapa, {
+      placeholder: 'Etapa...',
+      etiquetaPlural: 'etapas',
+      opciones: OPCIONES_ETAPA,
+      alCambiar: (valores) => {
+        etapaFiltro = valores;
         alCambiarFiltros();
       }
     });
@@ -417,6 +435,8 @@ function consultaPedidosFiltrados(columnas) {
   atributos.forEach((a) => {
     query = query.eq(a, true);
   });
+  const condEtapas = condicionEtapas(etapaFiltro);
+  if (condEtapas) query = query.or(condEtapas);
   const condEstados = condicionEstados(estadosFiltro, tiposCierre);
   if (condEstados) query = query.or(condEstados);
   if (hayFiltroComentarios() && resumenComentarios) {
@@ -510,7 +530,7 @@ async function cargarValidador() {
 
 const LOTE_PEDIDOS = 150; // números de pedido por consulta (evita URLs enormes)
 const LOTE_FILAS = 1000; // tope de filas por consulta de Supabase
-const COLUMNAS_BASE = 'order_number, cliente, nombre_referencia, material, color, fecha_pedido, estatus_general, cierre_forzado, vira, acabado, esterilla, marquilla, total_solicitado, procesado_refilado, procesado_acabado, procesado_mateado, procesado_empaque';
+const COLUMNAS_BASE = 'order_number, cliente, nombre_referencia, material, color, fecha_pedido, estatus_general, etapa_actual, cierre_forzado, vira, acabado, esterilla, marquilla, total_solicitado, procesado_refilado, procesado_acabado, procesado_mateado, procesado_empaque';
 const CARGANDO = 'cargando';
 
 let baseCC = null; // pedidos; null = aún no llega
@@ -641,6 +661,7 @@ async function cargarBase({ silencioso = false } = {}) {
 function cumpleAtributosYEstado(fila) {
   return ATRIBUTOS_SI_NO.every((a) => filtros[a] !== 'Si' || fila[a] === true)
     && cumpleEstados(fila, estadosFiltro, tiposCierre)
+    && cumpleEtapas(fila, etapaFiltro)
     && cumpleComentarios(fila.order_number);
 }
 

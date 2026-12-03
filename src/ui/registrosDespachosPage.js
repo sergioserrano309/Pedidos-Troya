@@ -1,3 +1,4 @@
+import { fetchOpcionesNombreSuela, fetchOpcionesMaterial, fetchOpcionesColor } from '../services/ordersService.js';
 import { getState } from '../state/appState.js';
 import {
   fetchRegistrosDespachos,
@@ -35,7 +36,7 @@ import { mostrarToast } from './toast.js';
 
 let pagina = 0;
 let hayPaginaSiguiente = false;
-let filtros = { fecha: '', consecutivo: '', orden: '', cliente: '', factura: '' };
+let filtros = { fecha: '', consecutivo: '', orden: '', cliente: '', factura: '', nombreSuela: '', material: '', color: '' };
 // Firma de la última lista de clientes pintada. Si un refresco trae la
 // misma, no se reconstruye el <select>: eso borraría lo que se está escribiendo.
 let firmaClientes = null;
@@ -93,6 +94,15 @@ export function inicializarPaginaRegistrosDespachos() {
     cargarRegistrosDespachos();
   });
 
+  // Nombre Suela / Material / Color: se aplican al elegir una opción.
+  [['regd-filtro-suela', 'nombreSuela'], ['regd-filtro-material', 'material'], ['regd-filtro-color', 'color']].forEach(([id, clave]) => {
+    document.getElementById(id)?.addEventListener('change', (event) => {
+      filtros[clave] = event.target.value;
+      pagina = 0;
+      cargarRegistrosDespachos();
+    });
+  });
+
   // Comentario o factura guardados desde el detalle: la fila se actualiza sola.
   document.addEventListener(EVENTO_DESPACHO_ACTUALIZADO, () => cargarRegistrosDespachos());
 
@@ -107,6 +117,7 @@ export function inicializarPaginaRegistrosDespachos() {
  * toca el campo.
  */
 export async function cargarClientesDespachados() {
+  cargarOpcionesAtributos();
   const select = document.getElementById('regd-filtro-cliente');
   if (!select) return;
 
@@ -609,4 +620,18 @@ function escapeHtml(value) {
     '"': '&quot;',
     "'": '&#39;'
   }[c]));
+}
+
+/** Opciones de Nombre Suela, Material y Color (se piden una vez). */
+let opcionesAtributosListas = false;
+async function cargarOpcionesAtributos() {
+  if (opcionesAtributosListas || !document.getElementById('regd-filtro-suela')) return;
+  const [suelas, materiales, colores] = await Promise.all([
+    fetchOpcionesNombreSuela(), fetchOpcionesMaterial(), fetchOpcionesColor()
+  ]);
+  [['regd-filtro-suela', suelas], ['regd-filtro-material', materiales], ['regd-filtro-color', colores]].forEach(([id, valores]) => {
+    reconstruirSelect(id, valores);
+    sincronizarEtiquetaFiltro(id);
+  });
+  opcionesAtributosListas = suelas.length > 0;
 }
