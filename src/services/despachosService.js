@@ -437,6 +437,18 @@ export async function fetchClientesPorPedido(orderNumbers) {
 }
 
 /**
+ * Parámetros de los filtros Nombre Suela / Material / Color (SQL 098). Solo se envían los elegidos:
+ * sin ellos, la llamada es la misma de siempre.
+ */
+function parametrosAtributos({ nombreSuela = '', material = '', color = '' } = {}) {
+  const p = {};
+  if (nombreSuela) p.p_nombre_suela = nombreSuela;
+  if (material) p.p_material = material;
+  if (color) p.p_color = color;
+  return p;
+}
+
+/**
  * Despachos eliminados (SQL 078), solo para consulta en Despachado. Solo
  * Empaque y Validador (la función lo exige). Tolerante a fallos: si la
  * función aún no está aplicada o falla, la lista normal sigue sin ellos.
@@ -452,7 +464,8 @@ export async function fetchDespachosEliminados(filters = {}) {
     p_fecha: fecha.trim(),
     p_consecutivo: consecutivo.trim(),
     p_cliente: cliente,
-    p_factura: factura.trim()
+    p_factura: factura.trim(),
+    ...parametrosAtributos(filters)
   });
 
   if (error) {
@@ -487,7 +500,8 @@ export async function fetchRegistrosDespachos(options = {}) {
     p_cliente: cliente,
     p_factura: factura.trim(),
     p_offset: offset,
-    p_limit: limit
+    p_limit: limit,
+    ...parametrosAtributos(filters)
   });
 
   if (!error) {
@@ -498,6 +512,10 @@ export async function fetchRegistrosDespachos(options = {}) {
   if (!esRpcListadoAusente(error)) {
     console.error('[despachosService] Error obteniendo registros de despachos:', error);
     throw new Error('No se pudieron cargar los registros de despachos.');
+  }
+
+  if (Object.keys(parametrosAtributos(filters)).length > 0) {
+    throw new Error('Los filtros de Nombre Suela, Material y Color necesitan el SQL 098 en Supabase.');
   }
 
   if (factura.trim()) {

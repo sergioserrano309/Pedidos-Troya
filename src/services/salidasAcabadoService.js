@@ -177,15 +177,57 @@ export async function crearSalidaAcabado({ orderNumbers, totalBultos, pesoTotal,
   return salida;
 }
 
+/** Órdenes que ya están en alguna salida y cumplen el nombre de suela / material / color elegidos. */
+async function ordenesDeSalidasCon({ nombreSuela, material, color }) {
+  const LOTE = 1000;
+  const enSalidas = new Set();
+  for (let desde = 0; ; desde += LOTE) {
+    const { data, error } = await supabase
+      .from('salida_a_ordenes')
+      .select('order_number')
+      .order('id', { ascending: true })
+      .range(desde, desde + LOTE - 1);
+    if (error) {
+      console.error('[salidasAcabadoService] Error leyendo las órdenes de las salidas:', error);
+      throw new Error('No se pudo aplicar el filtro.');
+    }
+    (data || []).forEach((f) => enSalidas.add(String(f.order_number)));
+    if (!data || data.length < LOTE) break;
+  }
+
+  const todas = [...enSalidas];
+  const cumplen = new Set();
+  for (let i = 0; i < todas.length; i += 100) {
+    let consulta = supabase.from('p_pedidosh').select('PedidoNo').in('PedidoNo', todas.slice(i, i + 100));
+    if (nombreSuela) consulta = consulta.eq('NombreR', nombreSuela);
+    if (material) consulta = consulta.eq('MaterialP', material);
+    if (color) consulta = consulta.eq('ColorP', color);
+    const { data, error } = await consulta.range(0, 4999);
+    if (error) {
+      console.error('[salidasAcabadoService] Error filtrando las órdenes:', error);
+      throw new Error('No se pudo aplicar el filtro.');
+    }
+    (data || []).forEach((f) => cumplen.add(String(f.PedidoNo)));
+  }
+  return [...cumplen];
+}
+
 /**
  * Listado de la sección "Salida": una fila por salida con sus agregados.
  * @param {{ page?: number, filters?: { fecha?: string, consecutivo?: string, orden?: string, cliente?: string } }} options
  */
 export async function fetchRegistrosSalidas(options = {}) {
   const { page = 0, filters = {} } = options;
-  const { fecha = '', consecutivo = '', orden = '', cliente = '' } = filters;
+  const { fecha = '', consecutivo = '', orden = '', cliente = '', nombreSuela = '', material = '', color = '' } = filters;
 
   let query = supabase.from('vw_salidas_a_registro').select('*');
+
+  // Nombre Suela / Material / Color: salidas con alguna orden que cumpla todos los elegidos.
+  if (nombreSuela || material || color) {
+    const ordenes = await ordenesDeSalidasCon({ nombreSuela, material, color });
+    if (ordenes.length === 0) return { salidas: [], hayMas: false };
+    query = query.overlaps('order_numbers', ordenes);
+  }
 
   if (fecha.trim()) {
     // Día de calendario en hora de Colombia (UTC-5).

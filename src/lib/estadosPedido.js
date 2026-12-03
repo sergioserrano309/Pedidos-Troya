@@ -16,6 +16,40 @@ export const ESTADOS_PEDIDO = [
   { valor: 'cerrado', etiqueta: 'Cerrado' }
 ];
 
+/**
+ * Control Central: filtro "Etapa" (columna etapa_actual de la vista, más "Cerrado a la
+ * fuerza"). Como en el filtro Estado, un pedido cerrado a la fuerza manda: solo entra en
+ * "Cerrado a la fuerza", no en la etapa en la que quedó.
+ */
+export const OPCIONES_ETAPA = [
+  { valor: 'R', etiqueta: 'Refilado' },
+  { valor: 'A', etiqueta: 'Acabado' },
+  { valor: 'M', etiqueta: 'Mateado' },
+  { valor: 'E', etiqueta: 'Empaque' },
+  { valor: 'Fin', etiqueta: 'Fin' },
+  { valor: 'Sin Procesar', etiqueta: 'Sin Procesar' },
+  { valor: 'cerrado_fuerza', etiqueta: 'Cerrado a la fuerza' }
+];
+
+/** Condición `.or()` de PostgREST para las etapas elegidas; null = sin filtro (ninguna o todas). */
+export function condicionEtapas(valores) {
+  const elegidas = [...new Set((valores || []).filter((v) => OPCIONES_ETAPA.some((o) => o.valor === v)))];
+  if (elegidas.length === 0 || elegidas.length === OPCIONES_ETAPA.length) return null;
+  const alternativas = [];
+  const etapas = elegidas.filter((v) => v !== 'cerrado_fuerza').map((v) => (v.includes(' ') ? `"${v}"` : v));
+  if (etapas.length > 0) alternativas.push(`and(cierre_forzado.eq.false,etapa_actual.in.(${etapas.join(',')}))`);
+  if (elegidas.includes('cerrado_fuerza')) alternativas.push('cierre_forzado.eq.true');
+  return alternativas.join(',');
+}
+
+/** La misma regla evaluada en el navegador sobre una fila ya descargada. */
+export function cumpleEtapas(fila, valores) {
+  if (condicionEtapas(valores) === null) return true;
+  return fila.cierre_forzado === true
+    ? valores.includes('cerrado_fuerza')
+    : valores.includes(fila.etapa_actual);
+}
+
 const CONDICION = {
   en_proceso: 'and(estatus_general.eq."En Proceso",cierre_forzado.eq.false)',
   completado: 'and(estatus_general.eq."Completado",cierre_forzado.eq.false)',
