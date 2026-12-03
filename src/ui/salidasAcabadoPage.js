@@ -12,6 +12,9 @@ import {
   marcarSalidaRevisada
 } from '../services/salidasAcabadoService.js';
 import { esValidador } from '../services/validatorService.js';
+import { contarComentariosSalidas } from '../services/comentariosSalidaService.js';
+import { abrirComentariosSalida } from './comentariosSalidaModal.js';
+import { nombreBulto, ajustarPalabraBulto } from '../lib/palabraBulto.js';
 import { calcularOpciones, reconstruirSelect } from '../lib/facetas.js';
 import { abrirDetalleOrden } from './orderDetail.js';
 import { sincronizarEtiquetaFiltro } from './customSelect.js';
@@ -37,7 +40,6 @@ import {
  * ellos. Las consultas del modal están acotadas a SU ventana por la misma razón.
  */
 
-const MAX_BULTOS_POR_ORDEN = 5;
 
 // ---- "Por Salir" ----
 let seleccionSalida = new Set(); // order_numbers seleccionados
@@ -77,8 +79,6 @@ const HTML_OVERLAY_CARGA = '<div class="regd-lista-overlay" aria-live="polite"><
 const ICONO_DESCARGA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>';
 const ICONO_COMENTARIO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
 
-let popoverComentario = null;
-let botonComentarioActivo = null;
 
 // ---------------------------------------------------------------------
 // Inicialización / permisos
@@ -130,37 +130,16 @@ export function inicializarPaginaSalidasA() {
   document.getElementById('btn-confirmar-crear-salida-a')?.addEventListener('click', confirmarCrearSalida);
   document.getElementById('crear-salida-a-comentario')?.addEventListener('input', actualizarContadorComentario);
   document.getElementById('crear-salida-a-num-bultos')?.addEventListener('input', (e) => {
-    const n = Number(e.target.value) || 0;
-    regenerarInputsPesoBultos(n);
-    regenerarOpcionesBultoEnTodasLasFilas(n);
+    mostrarCampoPesoTotal(Number(e.target.value) || 0);
   });
 
   document.getElementById('crear-salida-a-pesos')?.addEventListener('input', (e) => {
-    if (!e.target.classList.contains('peso-bulto-input')) return;
-    const limpio = e.target.value.replace(/\D/g, '');
+    if (e.target.id !== 'crear-salida-a-peso-total') return;
+    const limpio = e.target.value.replace(/\D/g, ''); // solo enteros
     if (e.target.value !== limpio) e.target.value = limpio;
-    actualizarTotalKilos();
   });
 
   const contenedorFilas = document.getElementById('crear-salida-a-pedidos-filas');
-  contenedorFilas?.addEventListener('click', (e) => {
-    const btnAgregar = e.target.closest('.btn-agregar-bulto-input');
-    if (btnAgregar && !btnAgregar.disabled) {
-      agregarSelectBulto(btnAgregar.dataset.order);
-      return;
-    }
-    const btnQuitar = e.target.closest('.btn-quitar-bulto-input');
-    if (btnQuitar && !btnQuitar.disabled) {
-      btnQuitar.closest('.crear-despacho-bulto-row')?.remove();
-      actualizarVisibilidadBotonesAgregar();
-      regenerarOpcionesBultoEnTodasLasFilas(numeroBultosActual());
-    }
-  });
-  contenedorFilas?.addEventListener('change', (e) => {
-    if (e.target.classList.contains('bulto-select')) {
-      regenerarOpcionesBultoEnTodasLasFilas(numeroBultosActual());
-    }
-  });
   contenedorFilas?.addEventListener('input', (e) => {
     if (e.target.classList.contains('talla-cantidad-input')) actualizarTotalUnidades();
   });
@@ -209,8 +188,26 @@ export function inicializarPaginaSalidasA() {
 export function configurarUISalidasA() {
   const tabBtn = document.getElementById('tab-btn-salidas-a');
   const rol = getState().user?.role;
-  const mostrar = esValidador() || rol === 'acabado';
+  const mostrar = esValidador() || rol === 'acabado' || soloConsulta();
   if (tabBtn) tabBtn.style.display = mostrar ? 'inline-block' : 'none';
+
+  // Empaque (Despachos): solo consulta la sección "Salida". Se fija siempre para no arrastrar
+  // el estado de una sesión anterior en la misma pestaña del navegador.
+  const seccionPorSalir = document.getElementById('sa-por-salir-seccion');
+  if (seccionPorSalir) seccionPorSalir.style.display = soloConsulta() ? 'none' : '';
+  const seccionSalida = document.getElementById('sa-salida-seccion');
+  if (seccionSalida && soloConsulta()) seccionSalida.open = true;
+  const nota = document.getElementById('sa-salida-nota');
+  if (nota) {
+    if (!notaOriginal) notaOriginal = nota.textContent;
+    nota.textContent = soloConsulta()
+      ? 'Cada fila es una salida completa de Acabado. Es solo de consulta: puede ver el detalle, descargar el PDF y dejar comentarios.'
+      : notaOriginal;
+  }
+
+  // Acabado ve "Canastos" donde los demás ven "Bultos".
+  ['salidas-a-seccion', 'modal-crear-salida-a', 'modal-eliminar-salida-a']
+    .forEach((id) => ajustarPalabraBulto(document.getElementById(id)));
 
   // Validador: al entrar por primera vez (por sesión, no en cada cambio de
   // Rol Activo) "Por Salir" arranca comprimido y "Salida" abierto.
@@ -225,12 +222,20 @@ export function configurarUISalidasA() {
 }
 
 let usuarioAperturaInicial = null;
+let notaOriginal = '';
+
+/** Rol real Empaque: consulta las salidas y comenta, sin crear, eliminar ni revisar. */
+function soloConsulta() {
+  return getState().user?.role === 'empaque';
+}
 
 /** Ambos acordeones se cargan siempre al entrar a la pestaña. */
 export function cargarSalidasATab() {
   if (!getState().user) return;
-  cargarPedidosPorSalir();
-  cargarFacetasPorSalir();
+  if (!soloConsulta()) {
+    cargarPedidosPorSalir();
+    cargarFacetasPorSalir();
+  }
   cargarClientesFiltro();
   cargarSalidas();
 }
@@ -437,7 +442,6 @@ async function abrirModalCrearSalida() {
   actualizarContadorComentario();
   document.getElementById('crear-salida-a-pesos').innerHTML = '';
   document.getElementById('crear-salida-a-total-unidades').textContent = '…';
-  document.getElementById('crear-salida-a-total-kilos').textContent = '0';
   document.getElementById('crear-salida-a-pedidos-label').textContent = `Pedidos seleccionados — ${ordenes.length}`;
   document.getElementById('crear-salida-a-pedidos-filas').innerHTML =
     '<div class="loading"><div class="spinner"></div> Cargando saldos...</div>';
@@ -482,23 +486,20 @@ function cerrarModalCrearSalida() {
   document.getElementById('crear-salida-a-pesos').innerHTML = '';
 }
 
-function regenerarInputsPesoBultos(n) {
+/** Un solo campo "Peso total (kg)", sin importar cuántos bultos sean. Aparece al indicar los bultos. */
+function mostrarCampoPesoTotal(numBultos) {
   const cont = document.getElementById('crear-salida-a-pesos');
-  if (!n || n <= 0) {
+  if (!numBultos || numBultos <= 0) {
     cont.innerHTML = '';
-    actualizarTotalKilos();
     return;
   }
-
-  const valoresActuales = [...cont.querySelectorAll('.peso-bulto-input')].map((i) => i.value);
-  cont.innerHTML = Array.from({ length: n }, (_, i) => `
+  if (cont.querySelector('#crear-salida-a-peso-total')) return; // se conserva lo escrito
+  cont.innerHTML = `
     <div class="crear-despacho-peso-fila">
-      <label for="peso-bulto-a-${i + 1}">Peso bulto ${i + 1} (kg)</label>
-      <input type="text" inputmode="numeric" id="peso-bulto-a-${i + 1}" class="peso-bulto-input" data-bulto="${i + 1}" value="${valoresActuales[i] ?? ''}">
+      <label for="crear-salida-a-peso-total">Peso total (kg)</label>
+      <input type="text" inputmode="numeric" id="crear-salida-a-peso-total" class="peso-bulto-input" autocomplete="off">
     </div>
-  `).join('');
-
-  actualizarTotalKilos();
+  `;
 }
 
 function actualizarTotalUnidades() {
@@ -528,13 +529,6 @@ function actualizarContadorComentario() {
   if (campo && contador) contador.textContent = `${campo.value.length} / ${campo.maxLength}`;
 }
 
-function actualizarTotalKilos() {
-  const total = dentroDeVentana('.peso-bulto-input')
-    .reduce((sum, input) => sum + (Number(input.value) || 0), 0);
-  const el = document.getElementById('crear-salida-a-total-kilos');
-  if (el) el.textContent = Math.round(total).toLocaleString('es-CO');
-}
-
 function renderFilaPedidoBulto(orderNumber, tallas, salidasDelPedido) {
   const orden = escapeHtml(orderNumber);
   const disponibles = tallas.reduce((sum, t) => sum + t.disponible, 0);
@@ -549,9 +543,6 @@ function renderFilaPedidoBulto(orderNumber, tallas, salidasDelPedido) {
             <span aria-hidden="true">·</span>
             <span data-total-pedido="${orden}">${disponibles} und</span>
           </div>
-        </div>
-        <div class="crear-despacho-pedido-bultos">
-          ${renderBultoRow(orderNumber, true)}
         </div>
       </div>
       <div class="crear-despacho-pedido-tallas">
@@ -589,85 +580,20 @@ function renderFilaTalla(orden, t) {
   `;
 }
 
-function renderBultoRow(orderNumber, esPrimera) {
-  const orden = escapeHtml(orderNumber);
-  const atributosQuitar = esPrimera
-    ? 'disabled title="Cada pedido necesita al menos un bulto"'
-    : 'title="Quitar este bulto"';
-
-  return `
-    <div class="crear-despacho-bulto-row">
-      <select class="bulto-select" data-order="${orden}"><option value="">Bulto...</option></select>
-      <button type="button" class="btn-agregar-bulto-input" data-order="${orden}" title="Agregar otro bulto a este pedido">+</button>
-      <button type="button" class="btn-quitar-bulto-input" ${atributosQuitar}>×</button>
-    </div>
-  `;
-}
-
 function numeroBultosActual() {
   return Number(document.getElementById('crear-salida-a-num-bultos').value) || 0;
-}
-
-function agregarSelectBulto(orderNumber) {
-  const fila = dentroDeVentana('.crear-despacho-pedido-fila').find((f) => f.dataset.order === String(orderNumber));
-  if (!fila) return;
-
-  const cont = fila.querySelector('.crear-despacho-pedido-bultos');
-  if (cont.querySelectorAll('.bulto-select').length >= MAX_BULTOS_POR_ORDEN) return;
-
-  cont.insertAdjacentHTML('beforeend', renderBultoRow(orderNumber, false));
-
-  regenerarOpcionesBultoEnTodasLasFilas(numeroBultosActual());
-  actualizarVisibilidadBotonesAgregar();
-}
-
-function actualizarVisibilidadBotonesAgregar() {
-  dentroDeVentana('#crear-salida-a-pedidos-filas .crear-despacho-pedido-bultos').forEach((cont) => {
-    const enTope = cont.querySelectorAll('.bulto-select').length >= MAX_BULTOS_POR_ORDEN;
-    cont.querySelectorAll('.btn-agregar-bulto-input').forEach((btn) => {
-      btn.disabled = enTope;
-      btn.title = enTope
-        ? `Máximo ${MAX_BULTOS_POR_ORDEN} bultos por pedido`
-        : 'Agregar otro bulto a este pedido';
-    });
-  });
-}
-
-function regenerarOpcionesBultoEnTodasLasFilas(n) {
-  dentroDeVentana('#crear-salida-a-pedidos-filas .crear-despacho-pedido-fila').forEach((fila) => {
-    const selects = [...fila.querySelectorAll('.bulto-select')];
-    selects.forEach((select) => {
-      const valorActual = select.value;
-      const otrosValores = selects.filter((s) => s !== select).map((s) => s.value).filter(Boolean);
-
-      const opciones = Array.from({ length: n }, (_, i) => i + 1).filter((b) => !otrosValores.includes(String(b)));
-      select.innerHTML = '<option value="">Bulto...</option>' + opciones.map((b) => `<option value="${b}">${b}</option>`).join('');
-
-      if (valorActual && opciones.includes(Number(valorActual))) {
-        select.value = valorActual;
-      } else {
-        select.value = '';
-      }
-    });
-  });
 }
 
 async function confirmarCrearSalida() {
   const numBultos = numeroBultosActual();
   if (!Number.isFinite(numBultos) || numBultos <= 0) {
-    mostrarToast('Indica un número de bultos válido.', 'error');
+    mostrarToast(`Indica un número de ${nombreBulto().varios.toLowerCase()} válido.`, 'error');
     return;
   }
 
-  const inputsPeso = dentroDeVentana('.peso-bulto-input');
-  if (inputsPeso.length !== numBultos) {
-    mostrarToast('Indica el peso de cada bulto.', 'error');
-    return;
-  }
-
-  const pesos = inputsPeso.map((i) => Number(i.value));
-  if (pesos.some((p) => !Number.isInteger(p) || p <= 0)) {
-    mostrarToast('Todos los pesos deben ser números enteros mayores a 0.', 'error');
+  const pesoTotal = Number(document.getElementById('crear-salida-a-peso-total')?.value);
+  if (!Number.isInteger(pesoTotal) || pesoTotal <= 0) {
+    mostrarToast('Indica el peso total en kilos (número entero mayor a 0).', 'error');
     return;
   }
 
@@ -705,31 +631,6 @@ async function confirmarCrearSalida() {
     return;
   }
 
-  const asignaciones = [];
-  const pedidosSinBulto = [];
-
-  dentroDeVentana('#crear-salida-a-pedidos-filas .crear-despacho-pedido-fila').forEach((fila) => {
-    const orderNumber = fila.dataset.order;
-    const valores = [...fila.querySelectorAll('.bulto-select')].map((s) => s.value).filter((v) => v !== '');
-    if (valores.length === 0) pedidosSinBulto.push(orderNumber);
-    valores.forEach((v) => asignaciones.push({ order_number: orderNumber, bulto_numero: Number(v) }));
-  });
-
-  if (pedidosSinBulto.length > 0) {
-    mostrarToast(`Falta asignar bulto a: ${pedidosSinBulto.join(', ')}`, 'error');
-    return;
-  }
-
-  const bultosUsados = new Set(asignaciones.map((a) => a.bulto_numero));
-  const bultosSinUsar = [];
-  for (let b = 1; b <= numBultos; b++) {
-    if (!bultosUsados.has(b)) bultosSinUsar.push(b);
-  }
-  if (bultosSinUsar.length > 0) {
-    mostrarToast(`Los siguientes bultos no fueron asignados a ningún pedido: ${bultosSinUsar.join(', ')}`, 'error');
-    return;
-  }
-
   const btn = document.getElementById('btn-confirmar-crear-salida-a');
   btn.disabled = true;
 
@@ -737,8 +638,7 @@ async function confirmarCrearSalida() {
     const salida = await crearSalidaAcabado({
       orderNumbers: [...seleccionSalida],
       totalBultos: numBultos,
-      pesos,
-      asignaciones,
+      pesoTotal,
       items,
       comentario: document.getElementById('crear-salida-a-comentario')?.value || ''
     });
@@ -785,8 +685,10 @@ async function cargarSalidas() {
   try {
     const { salidas, hayMas } = await fetchRegistrosSalidas({ page: paginaSalidas, filters: filtrosSalidas });
     if (seq !== cargaSeq) return;
+    const conteoComentarios = await contarComentariosSalidas(salidas.map((x) => x.id));
+    if (seq !== cargaSeq) return;
     hayPaginaSiguienteSalidas = hayMas;
-    renderSalidas(salidas);
+    renderSalidas(salidas, conteoComentarios);
     renderPaginacionSalidas();
   } catch (err) {
     if (seq !== cargaSeq) return;
@@ -809,10 +711,9 @@ function pintarEstadoCarga(contenedor) {
   contenedor.innerHTML = HTML_CARGANDO;
 }
 
-function renderSalidas(salidas) {
+function renderSalidas(salidas, conteoComentarios = new Map()) {
   const contenedor = document.getElementById('sa-regd-lista');
   contenedor.classList.remove('regd-lista-cargando');
-  cerrarPopoverComentario();
 
   if (salidas.length === 0) {
     contenedor.innerHTML = '<div class="empty">No hay salidas para mostrar.</div>';
@@ -829,6 +730,10 @@ function renderSalidas(salidas) {
       const comentario = String(s.comentario ?? '').trim();
       // El × se apaga con el visto bueno puesto, salvo para el propio Validador.
       const bloqueado = s.revisado && !puedeRevisar;
+      // Botón de comentarios: amarillo si hay comentario de la salida o mensajes (cantidad).
+      const mensajes = conteoComentarios.get(s.id) || 0;
+      const hayAlgo = Boolean(comentario) || mensajes > 0;
+      const tituloComentarios = mensajes > 0 ? `${mensajes} comentario${mensajes === 1 ? '' : 's'}` : (comentario ? 'Ver comentario' : 'Comentarios');
       return `
         <div class="regd-fila regd-con-cliente" data-salida="${escapeHtml(s.id)}" data-consecutivo="${escapeHtml(s.consecutivo)}" data-ordenes="${escapeHtml(listaOrdenes)}" data-bultos="${s.total_bultos}"${comentario ? ' data-tiene-comentario="1"' : ''}>
           <div class="regd-col-consecutivo">${escapeHtml(s.consecutivo)}</div>
@@ -836,7 +741,7 @@ function renderSalidas(salidas) {
           <div class="regd-col-hora" title="Hora de la salida">${formatearHora(s.created_at)}</div>
           <div class="regd-col-cliente" data-lbl="Cliente" title="${escapeHtml(listaClientes)}">${escapeHtml(listaClientes) || '—'}</div>
           <div class="regd-col-ordenes" data-lbl="Pedidos" title="${escapeHtml(listaOrdenes)}">${escapeHtml(listaOrdenes) || '—'}</div>
-          <div class="regd-col-num" data-lbl="Bultos">${s.total_bultos}</div>
+          <div class="regd-col-num" data-lbl="${nombreBulto().varios}">${s.total_bultos}</div>
           <div class="regd-col-num" data-lbl="Kilos">${formatearKilos(s.peso_total)}</div>
           <div class="regd-col-num" data-lbl="Unidades">${s.total_unidades ?? 0}</div>
           <div class="regd-col-num" data-lbl="Pedidos">${s.numero_ordenes ?? 0}</div>
@@ -846,17 +751,15 @@ function renderSalidas(salidas) {
               title="${tituloRevisado(s, puedeRevisar)}" aria-label="Revisado por el Validador">
           </div>
           <div class="regd-col-comentario">
-            ${comentario
-              ? `<button type="button" class="btn-comentario-registro con-comentario" data-comentario="${escapeHtml(comentario)}" title="Ver comentario" aria-label="Ver comentario" aria-expanded="false">${ICONO_COMENTARIO}<span class="btn-comentario-badge" aria-hidden="true">C</span></button>`
-              : `<button type="button" class="btn-comentario-registro sin-comentario" aria-disabled="true" aria-label="Sin comentario">${ICONO_COMENTARIO}</button>`}
+            <button type="button" class="btn-comentario-registro ${hayAlgo ? 'con-comentario' : 'sin-comentario'}" data-comentarios-salida="${escapeHtml(s.id)}" data-nota="${escapeHtml(comentario)}" style="cursor:pointer;" title="${tituloComentarios}" aria-label="${tituloComentarios}">${ICONO_COMENTARIO}${hayAlgo ? `<span class="btn-comentario-badge" aria-hidden="true">${mensajes > 0 ? mensajes : 'C'}</span>` : ''}</button>
           </div>
           <div class="regd-col-descarga">
             <button class="btn-descargar-registro" data-descargar="${escapeHtml(s.id)}" title="Descargar la salida en PDF" aria-label="Descargar la salida en PDF">${ICONO_DESCARGA}</button>
           </div>
           <div class="regd-col-accion">
-            <button class="btn-eliminar-registro" data-eliminar="${escapeHtml(s.id)}" ${bloqueado ? 'disabled' : ''}
+            ${soloConsulta() ? '' : `<button class="btn-eliminar-registro" data-eliminar="${escapeHtml(s.id)}" ${bloqueado ? 'disabled' : ''}
               title="${bloqueado ? 'El Validador ya revisó esta salida. Pídele que quite el visto bueno para poder eliminarla.' : 'Eliminar salida completa'}"
-              aria-label="Eliminar salida completa">×</button>
+              aria-label="Eliminar salida completa">×</button>`}
           </div>
         </div>
       `;
@@ -865,7 +768,6 @@ function renderSalidas(salidas) {
 
   contenedor.querySelectorAll('.regd-fila').forEach((fila) => {
     fila.addEventListener('click', () => {
-      cerrarPopoverComentario();
       abrirDetalleSalida(fila.dataset.salida, fila.dataset.consecutivo);
     });
   });
@@ -875,18 +777,22 @@ function renderSalidas(salidas) {
     cb.addEventListener('change', () => cambiarRevisado(cb));
   });
 
-  contenedor.querySelectorAll('.btn-comentario-registro').forEach((btn) => {
+  contenedor.querySelectorAll('[data-comentarios-salida]').forEach((btn) => {
     btn.addEventListener('click', (event) => {
       event.stopPropagation();
-      if (btn.classList.contains('sin-comentario') || btn.getAttribute('aria-disabled') === 'true') return;
-      alternarPopoverComentario(btn);
+      const fila = btn.closest('.regd-fila');
+      abrirComentariosSalida({
+        salidaId: btn.dataset.comentariosSalida,
+        consecutivo: fila.dataset.consecutivo,
+        notaSalida: btn.dataset.nota,
+        alCambiar: () => cargarSalidas()
+      });
     });
   });
 
   contenedor.querySelectorAll('[data-descargar]').forEach((btn) => {
     btn.addEventListener('click', (event) => {
       event.stopPropagation();
-      cerrarPopoverComentario();
       const fila = btn.closest('.regd-fila');
       solicitarDescargaSalidaPDF(btn.dataset.descargar, fila.dataset.consecutivo, {
         tieneComentario: fila.dataset.tieneComentario === '1'
@@ -897,76 +803,10 @@ function renderSalidas(salidas) {
   contenedor.querySelectorAll('[data-eliminar]').forEach((btn) => {
     btn.addEventListener('click', (event) => {
       event.stopPropagation();
-      cerrarPopoverComentario();
       const fila = btn.closest('.regd-fila');
       abrirModalEliminar(btn.dataset.eliminar, fila.dataset);
     });
   });
-}
-
-function asegurarListenersPopoverComentario() {
-  if (asegurarListenersPopoverComentario.listo) return;
-  asegurarListenersPopoverComentario.listo = true;
-
-  document.addEventListener('click', (event) => {
-    if (!popoverComentario) return;
-    if (popoverComentario.contains(event.target)) return;
-    if (botonComentarioActivo?.contains(event.target)) return;
-    cerrarPopoverComentario();
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') cerrarPopoverComentario();
-  });
-  window.addEventListener('resize', cerrarPopoverComentario);
-  document.getElementById('sa-regd-lista')?.addEventListener('scroll', cerrarPopoverComentario, true);
-}
-
-function alternarPopoverComentario(boton) {
-  asegurarListenersPopoverComentario();
-
-  if (botonComentarioActivo === boton && popoverComentario) {
-    cerrarPopoverComentario();
-    return;
-  }
-  cerrarPopoverComentario();
-
-  const pop = document.createElement('div');
-  pop.className = 'regd-comentario-popover';
-  pop.setAttribute('role', 'dialog');
-  pop.setAttribute('aria-label', 'Comentario de la salida');
-  pop.innerHTML = `
-    <div class="regd-comentario-popover-titulo">Comentario</div>
-    <div class="regd-comentario-popover-texto">${escapeHtml(boton.dataset.comentario || '')}</div>
-  `;
-  document.body.appendChild(pop);
-
-  const rect = boton.getBoundingClientRect();
-  const margen = 8;
-  const ancho = pop.offsetWidth;
-  const alto = pop.offsetHeight;
-  let left = rect.left + rect.width / 2 - ancho / 2;
-  left = Math.max(margen, Math.min(left, window.innerWidth - ancho - margen));
-  let top = rect.bottom + 6;
-  if (top + alto + margen > window.innerHeight && rect.top - alto - 6 > margen) {
-    top = rect.top - alto - 6;
-  }
-  pop.style.left = `${Math.round(left)}px`;
-  pop.style.top = `${Math.round(top)}px`;
-
-  popoverComentario = pop;
-  botonComentarioActivo = boton;
-  boton.setAttribute('aria-expanded', 'true');
-}
-
-function cerrarPopoverComentario() {
-  if (popoverComentario) {
-    popoverComentario.remove();
-    popoverComentario = null;
-  }
-  if (botonComentarioActivo) {
-    botonComentarioActivo.setAttribute('aria-expanded', 'false');
-    botonComentarioActivo = null;
-  }
 }
 
 function tituloRevisado(salida, puedeRevisar) {
@@ -1023,7 +863,7 @@ function abrirModalEliminar(salidaId, datos) {
   document.getElementById('eliminar-salida-a-motivo').value = '';
   document.getElementById('eliminar-salida-a-resumen').innerHTML = `
     Salida <strong>${escapeHtml(datos.consecutivo)}</strong> ·
-    ${escapeHtml(datos.bultos)} bulto${datos.bultos === '1' ? '' : 's'} ·
+    ${escapeHtml(datos.bultos)} ${nombreBulto().uno.toLowerCase()}${datos.bultos === '1' ? '' : 's'} ·
     Pedidos: <strong>${escapeHtml(datos.ordenes) || '—'}</strong>
   `;
   document.getElementById('modal-eliminar-salida-a').classList.add('open');
